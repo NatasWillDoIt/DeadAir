@@ -1,0 +1,18 @@
+# Installed packages and downloaded models
+venv/
+models/
+
+# Temporary files and finished videos
+work/
+My Shorts/
+
+# Optional local ffmpeg copy (imageio-ffmpeg installs one)
+bin/
+
+# Saved sign-ins and keys
+private/
+.env
+
+# Python cache
+__pycache__/
+*.pyc
