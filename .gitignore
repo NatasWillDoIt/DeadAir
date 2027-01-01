@@ -16,3 +16,7 @@ private/
 # Python cache
 __pycache__/
 *.pyc
+
+# Blood build output
+blood/bdead
+blood/bdead.exe

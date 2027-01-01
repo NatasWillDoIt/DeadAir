@@ -1,0 +1,461 @@
+namespace bdead
+
+// DeadAir (Blood): remove the dead air from a video and edit it into a short.
+// Usage: bdead <video> [--shape 9:16|1:1|16:9] [--style NAME] [--gap S] [--max-len S] [--out DIR]
+// Needs ffmpeg (on PATH, or DEADAIR_FFMPEG = full path to ffmpeg).
+
+fn loud_hops(b: [u8]) -> Vec<bool> {
+    let hops = b.len() / 1600
+    let out = Vec.with_capacity<bool>(hops)
+    for h in 0..hops {
+        let sum: i64 = 0
+        let base = h * 1600
+        for k in 0..800 {
+            let lo = b[base + k * 2].to_i64()
+            let hi = b[base + k * 2 + 1].to_i64()
+            let u = lo + hi * 256
+            let v = if u >= 32768 { u - 65536 } else { u }
+            sum += v * v
+        }
+        // -40 dB full scale
+        out.push(sum / 800 > 107374)
+    }
+    out
+}
+
+fn at_least0(x: i64) -> i64 {
+    if x > 0 { x } else { 0 }
+}
+
+// Kept time ranges in hops (1 hop = 50 ms).
+fn cut_spans(loud: Vec<bool>, pre: i64, post: i64, gap: i64) -> Vec<(i64, i64)> {
+    let spans = Vec.with_capacity<(i64, i64)>(8)
+    let open: i64 = -1
+    let last: i64 = -1
+    for h in 0..loud.len() {
+        if loud[h] {
+            let hh = h.to_i64()
+            if open >= 0 && hh - last > gap {
+                spans.push((at_least0(open - pre), last + 1 + post))
+                open = hh
+            } else if open < 0 {
+                open = hh
+            }
+            last = hh
+        }
+    }
+    if open >= 0 {
+        spans.push((at_least0(open - pre), last + 1 + post))
+    }
+    spans
+}
+
+fn cap_spans(spans: Vec<(i64, i64)>, max_hops: i64) -> Vec<(i64, i64)> {
+    let out = Vec.with_capacity<(i64, i64)>(spans.len())
+    let used: i64 = 0
+    for s in 0..spans.len() {
+        let (a, b) = spans[s]
+        let len = b - a
+        if len < 4 {
+            continue
+        }
+        if used + len > max_hops {
+            let room = max_hops - used
+            if room < 8 {
+                break
+            }
+            out.push((a, a + room))
+            break
+        }
+        out.push((a, b))
+        used += len
+    }
+    out
+}
+
+// Output size for a shape name. Anything unknown gives 9:16.
+fn shape_w(shape: str) -> u64 {
+    if shape == "16:9" { return 1920 }
+    1080
+}
+
+fn shape_h(shape: str) -> u64 {
+    if shape == "1:1" { return 1080 }
+    if shape == "16:9" { return 1080 }
+    1920
+}
+
+// ffmpeg video filters for an editing style. The picture is already sized.
+// The names and looks follow DeadAir's styles: hype, clean, cinematic, arcade,
+// retro, comic, noir, dream, spotlight, horror. Anything unknown gives hype.
+fn style_chain(style: str) -> str {
+    if style == "clean" {
+        return "eq=contrast=1.03:saturation=1.06"
+    }
+    if style == "cinematic" {
+        return "eq=contrast=1.08:saturation=0.94,colorbalance=rs=-0.05:bs=0.07:rh=0.04:bh=-0.04,vignette=PI/5"
+    }
+    if style == "arcade" {
+        return "eq=contrast=1.10:saturation=1.25,colorbalance=rs=0.03:bs=0.08,vignette=PI/6"
+    }
+    if style == "retro" {
+        return "eq=contrast=0.90:saturation=0.82,colorbalance=rs=0.08:gs=0.04:bs=-0.06:rh=0.05:bh=-0.08,vignette=PI/4,noise=alls=9:allf=t+u,rgbashift=rh=2:bh=-2"
+    }
+    if style == "comic" {
+        return "eq=contrast=1.14:saturation=1.35,lutrgb=r='round(val/36.4)*36.4':g='round(val/36.4)*36.4':b='round(val/36.4)*36.4'"
+    }
+    if style == "noir" {
+        return "eq=contrast=1.24:saturation=0,vignette=PI/3,noise=alls=9:allf=t"
+    }
+    if style == "dream" {
+        return "eq=contrast=0.92:saturation=1.05,gblur=sigma=2,colorbalance=rs=0.06:bs=0.06:rh=0.05:bh=0.05"
+    }
+    if style == "spotlight" {
+        return "eq=contrast=1.06:saturation=1.12,vignette=PI/6"
+    }
+    if style == "horror" {
+        return "eq=contrast=1.16:saturation=0.55,colorbalance=gs=0.10:bs=0.03:gh=0.04,vignette=PI/3,noise=alls=8:allf=t"
+    }
+    // hype
+    "eq=contrast=1.10:saturation=1.22,drawbox=x=0:y=ih-16:w=iw:h=16:color=0xFFD91A@0.9:t=fill"
+}
+
+fn temp_sound_path(dir: str, pid: u64, ns: i64) -> str {
+    let name = "deadair_sound_"
+    name.push(std.text.show(pid))
+    name.push("_")
+    name.push(std.text.show(ns))
+    name.push(".raw")
+    std.path.join(dir, name)
+}
+
+fn ffmpeg_exe() -> str needs { std.sys.Env } {
+    let e = std.sys.Env.var_non_empty("DEADAIR_FFMPEG")
+    if e is .Some(p) { return p }
+    "ffmpeg"
+}
+
+fn run_ff(args: Vec<str>) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command(ffmpeg_exe())
+    for i in 0..args.len() {
+        cmd.args.push(args[i].clone())
+    }
+    let out = std.sys.Process.run(cmd)?
+    out.stderr
+}
+
+fn join2(a: str, b: str) -> str {
+    let s = ""
+    s.push(a)
+    s.push(b)
+    s
+}
+
+fn join3(a: str, b: str, c: str) -> str {
+    let s = ""
+    s.push(a)
+    s.push(b)
+    s.push(c)
+    s
+}
+
+fn say(t: str) needs { std.sys.Stdio } {
+    let s = join2(t, "\n")
+    std.sys.Stdio.write_out(s) ?? ()
+}
+
+fn base_name(p: str) -> str {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < p.len() {
+        if p.byte(i) == 47 || p.byte(i) == 92 {
+            start = i + 1
+        }
+        i += 1
+    }
+    p[start..p.len()]
+}
+
+fn strip_ext(p: str) -> str {
+    let dot: u64 = p.len()
+    let i: u64 = 0
+    while i < p.len() {
+        if p.byte(i) == 46 {
+            dot = i
+        }
+        i += 1
+    }
+    p[0..dot]
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    let args = std.os.args()
+    if args.len() < 1 {
+        say("Usage: bdead <video> [--shape 9:16|1:1|16:9] [--style NAME] [--gap S] [--max-len S] [--out DIR]")
+        return
+    }
+    let input = args[0].clone()
+    let gap_s: f64 = 0.45
+    let max_s: f64 = 45.0
+    let outdir = "My Shorts"
+    let shape = "9:16"
+    let style = "hype"
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--gap" && i + 1 < args.len() {
+            gap_s = std.num.parse_f64(args[i + 1]) ?? 0.45
+            i += 2
+        } else if a == "--max-len" && i + 1 < args.len() {
+            max_s = std.num.parse_f64(args[i + 1]) ?? 45.0
+            i += 2
+        } else if a == "--out" && i + 1 < args.len() {
+            outdir = args[i + 1].clone()
+            i += 2
+        } else if a == "--shape" && i + 1 < args.len() {
+            shape = args[i + 1].clone()
+            i += 2
+        } else if a == "--style" && i + 1 < args.len() {
+            style = args[i + 1].clone()
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    if !(std.sys.Fs.exists(input)?) {
+        say(join2("That file isn't here: ", input))
+        return
+    }
+    std.sys.Fs.make_dir_all(outdir)?
+
+    // 1. Sound -> raw 16 kHz mono, 16-bit. The name is unique for this run.
+    let raw = temp_sound_path(outdir, std.os.current_pid().to_u64(), std.time.wall_ns())
+    defer {
+        std.sys.Fs.remove(raw) ?? ()
+    }
+    say("Listening to the sound")
+    let r = run_ff(["-y", "-nostdin", "-i", input.clone(), "-map", "0:a:0", "-vn", "-af",
+                    "aresample=16000:async=1:first_pts=0", "-ac", "1", "-f", "s16le", raw.clone()]) ?? ""
+    if !(std.sys.Fs.exists(raw)?) {
+        say("No sound was found in that video, so there was no dead air to find.")
+        say(r)
+        return
+    }
+    let bytes = std.sys.Fs.read_regular_bounded(raw, 2000000000)?
+    let loud = loud_hops(bytes.view_of())
+
+    // 2. Keep the loud parts, with breathing room (0.10 s before, 0.18 s after)
+    let pre: i64 = 2
+    let post: i64 = 4
+    let gap_hops = (gap_s * 20.0).to_i64()
+    let spans = cut_spans(loud, pre, post, gap_hops)
+    if spans.len() == 0 {
+        say("This video is quiet the whole way through, so everything would be cut.")
+        return
+    }
+    let max_hops = (max_s * 20.0).to_i64()
+    let kept = cap_spans(spans, max_hops)
+
+    // 3. Cut with ffmpeg: video and sound at the same places, then shape and style
+    let W = shape_w(shape)
+    let H = shape_h(shape)
+    let look = style_chain(style)
+    let vf = ""
+    vf.push("scale=")
+    vf.push(std.text.show(W))
+    vf.push(":")
+    vf.push(std.text.show(H))
+    vf.push(":force_original_aspect_ratio=increase,crop=")
+    vf.push(std.text.show(W))
+    vf.push(":")
+    vf.push(std.text.show(H))
+    vf.push(",setsar=1,")
+    vf.push(look)
+    vf.push(",format=yuv420p")
+    let n = kept.len()
+    let head = "Shape: "
+    head.push(shape)
+    head.push(", style: ")
+    head.push(style)
+    say(head)
+    let filter = ""
+    let total: i64 = 0
+    for s in 0..n {
+        let (a, b) = kept[s]
+        let as = std.text.fmt_f64_fixed(a.to_f64() * 0.05, 3)
+        let bs = std.text.fmt_f64_fixed(b.to_f64() * 0.05, 3)
+        say(join3("  keep ", as.clone(), join2(" .. ", bs.clone())))
+        let k = std.text.show(s)
+        filter.push("[0:v]trim=start=")
+        filter.push(as.clone())
+        filter.push(":end=")
+        filter.push(bs.clone())
+        filter.push(",setpts=PTS-STARTPTS,")
+        filter.push(vf.clone())
+        filter.push("[v")
+        filter.push(k.clone())
+        filter.push("];[0:a]atrim=start=")
+        filter.push(as)
+        filter.push(":end=")
+        filter.push(bs)
+        filter.push(",asetpts=PTS-STARTPTS[a")
+        filter.push(k)
+        filter.push("];")
+        total += b - a
+    }
+    let inputs = ""
+    for s in 0..n {
+        let k = std.text.show(s)
+        inputs.push("[v")
+        inputs.push(k.clone())
+        inputs.push("][a")
+        inputs.push(k)
+        inputs.push("]")
+    }
+    filter.push(inputs)
+    filter.push("concat=n=")
+    filter.push(std.text.show(n))
+    filter.push(":v=1:a=1[v][a]")
+
+    let name = strip_ext(base_name(input))
+    let outfile = std.path.join(outdir, join2(name, " - short.mp4"))
+    say("Editing the video")
+    let r2 = run_ff(["-y", "-nostdin", "-i", input, "-filter_complex", filter, "-map", "[v]", "-map", "[a]",
+                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                     "-c:a", "aac", "-b:a", "128k", outfile.clone()]) ?? ""
+    if !(std.sys.Fs.exists(outfile)?) {
+        say("ffmpeg could not save the short:")
+        say(r2)
+        return
+    }
+    let removed = (loud.len().to_i64() - total).to_f64() * 0.05
+    if removed < 0.0 { removed = 0.0 }
+    let done = "Saved: "
+    done.push(outfile)
+    done.push("  (removed ")
+    done.push(std.text.fmt_f64_fixed(removed, 1))
+    done.push(" s of dead air)")
+    say(done)
+}
+
+// ---------- tests ----------
+
+fn hop_bytes(make_loud: bool) -> Vec<u8> {
+    // One hop = 800 samples: either a loud tone (v = 9000) or silence (v = 0).
+    let b = Vec.with_capacity<u8>(1600)
+    for i in 0..800 {
+        if make_loud {
+            b.push(40)
+            b.push(35)
+        } else {
+            b.push(0)
+            b.push(0)
+        }
+    }
+    b
+}
+
+test "loud hops find sound and silence" {
+    let b = hop_bytes(true)
+    let q = hop_bytes(false)
+    for i in 0..q.len() {
+        b.push(q[i])
+    }
+    let r = loud_hops(b.view_of())
+    assert r.len() == 2
+    assert r[0]
+    assert !r[1]
+}
+
+fn bools(pattern: str) -> Vec<bool> {
+    let out = Vec.with_capacity<bool>(pattern.len())
+    for i in 0..pattern.len() {
+        out.push(pattern.byte(i) == 49)
+    }
+    out
+}
+
+fn pattern_of(pattern: str) -> Vec<bool> {
+    bools(pattern)
+}
+
+test "cut spans keeps sound and drops long pauses" {
+    // loud 0-1, quiet 2-5, loud 6-7, then quiet
+    let loud = pattern_of("11000011000000000000")
+    let spans = cut_spans(loud, 1, 1, 4)
+    assert spans.len() == 2
+    let (a0, b0) = spans[0]
+    let (a1, b1) = spans[1]
+    assert a0 == 0
+    assert b0 == 3
+    assert a1 == 5
+    assert b1 == 9
+}
+
+test "cut spans bridges short pauses" {
+    let loud = pattern_of("11000011000000000000")
+    let spans = cut_spans(loud, 1, 1, 6)
+    assert spans.len() == 1
+    let (a, b) = spans[0]
+    assert a == 0
+    assert b == 9
+}
+
+test "cut spans start never goes below zero" {
+    let loud = pattern_of("100000")
+    let spans = cut_spans(loud, 5, 1, 4)
+    assert spans.len() == 1
+    let (a, b) = spans[0]
+    assert a == 0
+    assert b == 2
+}
+
+test "cap spans stops at the max length" {
+    let spans = Vec.with_capacity<(i64, i64)>(2)
+    spans.push((0, 20))
+    spans.push((30, 80))
+    let kept = cap_spans(spans, 50)
+    assert kept.len() == 2
+    let (a1, b1) = kept[1]
+    assert a1 == 30
+    assert b1 == 60
+}
+
+test "shapes map to the right size" {
+    assert shape_w("9:16") == 1080
+    assert shape_h("9:16") == 1920
+    assert shape_w("1:1") == 1080
+    assert shape_h("1:1") == 1080
+    assert shape_w("16:9") == 1920
+    assert shape_h("16:9") == 1080
+    assert shape_w("other") == 1080
+    assert shape_h("other") == 1920
+}
+
+test "every style has its own filter chain" {
+    let names = ["hype", "clean", "cinematic", "arcade", "retro", "comic", "noir", "dream", "spotlight", "horror"]
+    for i in 0..names.len() {
+        let c = style_chain(names[i])
+        assert c.len() > 0
+        assert c.contains("eq=")
+        for j in i + 1..names.len() {
+            assert c != style_chain(names[j])
+        }
+    }
+    assert style_chain("noir").contains("saturation=0")
+    assert style_chain("unknown-style") == style_chain("hype")
+}
+
+test "temp sound name is unique per run" {
+    let a = temp_sound_path("My Shorts", 12, 1000)
+    let b = temp_sound_path("My Shorts", 12, 1001)
+    assert a != b
+    assert a.contains("deadair_sound_12_1000.raw")
+}
+
+test "file names and extensions" {
+    assert base_name("C:\\videos\\clip.mp4") == "clip.mp4"
+    assert base_name("a/b/c.mkv") == "c.mkv"
+    assert strip_ext("clip.mp4") == "clip"
+    assert strip_ext("noext") == "noext"
+}
