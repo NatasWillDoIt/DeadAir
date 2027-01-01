@@ -29,8 +29,9 @@ GOOD TO KNOW
   - From links longer than 8 minutes, it gets the sound first, then only the parts it uses.
   - "Best moments" are picked by energy in the sound, not by understanding what is said.
   - If a site stops working, close and reopen the app. It updates its downloader at each start.
-  - YouTube links also need a helper called Deno. Setup tries to install it and does not
-    stop if that fails: files and other links still work. If YouTube links fail, install
-    Deno from https://deno.com (or run: venv\Scripts\python -m pip install deno).
+  - YouTube links also need a helper called Deno. Setup tries to install it with pip and
+    does not stop if that fails (for example when there is no clang): files and other
+    links still work. If YouTube links fail, install Deno from https://deno.com (a single
+    program, no clang needed) and open a new terminal so it is on PATH.
   - "work" holds temporary files. Removing a video from the list clears its files.
   - Only post videos you have the right to use.
