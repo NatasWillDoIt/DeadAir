@@ -3,105 +3,42 @@ namespace bdead
 // DeadAir (Blood): remove the dead air from a video and edit it into a short.
 // Uses the deadair_core library (https://github.com/NatasWillDoIt/deadair-core)
 // for dead-air finding, cut planning, shapes, styles and ffmpeg calls.
-// Usage: bdead <video> [--shape 9:16|1:1|16:9] [--style NAME] [--gap S] [--max-len S] [--out DIR]
+//
+// Command line:
+//   bdead <video> [--shape 9:16|1:1|16:9] [--style NAME] [--gap S] [--max-len S] [--out DIR]
+// Small web page (this computer only):
+//   bdead --web          then open http://127.0.0.1:8765
 // Needs ffmpeg (on PATH, or DEADAIR_FFMPEG = full path to ffmpeg).
-
-fn join2(a: str, b: str) -> str {
-    let s = ""
-    s.push(a)
-    s.push(b)
-    s
-}
-
-fn join3(a: str, b: str, c: str) -> str {
-    let s = ""
-    s.push(a)
-    s.push(b)
-    s.push(c)
-    s
-}
 
 fn say(t: str) needs { std.sys.Stdio } {
     let s = join2(t, "\n")
     std.sys.Stdio.write_out(s) ?? ()
 }
 
-fn base_name(p: str) -> str {
-    let start: u64 = 0
-    let i: u64 = 0
-    while i < p.len() {
-        if p.byte(i) == 47 || p.byte(i) == 92 {
-            start = i + 1
-        }
-        i += 1
-    }
-    p[start..p.len()]
-}
-
-fn strip_ext(p: str) -> str {
-    let dot: u64 = p.len()
-    let i: u64 = 0
-    while i < p.len() {
-        if p.byte(i) == 46 {
-            dot = i
-        }
-        i += 1
-    }
-    p[0..dot]
-}
-
-pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
-    let args = std.os.args()
-    if args.len() < 1 {
-        say("Usage: bdead <video> [--shape 9:16|1:1|16:9] [--style NAME] [--gap S] [--max-len S] [--out DIR]")
-        return
-    }
-    let input = args[0].clone()
-    let gap_s: f64 = 0.45
-    let max_s: f64 = 45.0
-    let outdir = "My Shorts"
-    let shape = "9:16"
-    let style = "hype"
-    let i: u64 = 1
-    while i < args.len() {
-        let a = args[i]
-        if a == "--gap" && i + 1 < args.len() {
-            gap_s = std.num.parse_f64(args[i + 1]) ?? 0.45
-            i += 2
-        } else if a == "--max-len" && i + 1 < args.len() {
-            max_s = std.num.parse_f64(args[i + 1]) ?? 45.0
-            i += 2
-        } else if a == "--out" && i + 1 < args.len() {
-            outdir = args[i + 1].clone()
-            i += 2
-        } else if a == "--shape" && i + 1 < args.len() {
-            shape = args[i + 1].clone()
-            i += 2
-        } else if a == "--style" && i + 1 < args.len() {
-            style = args[i + 1].clone()
-            i += 2
-        } else {
-            i += 1
-        }
-    }
+// Cut the dead air out of `input` and save it as "<outname> - short.mp4" in `outdir`.
+// Writes progress into `log` and returns true on success.
+fn do_cut(input: str, outdir: str, outname: str, shape: str, style: str, gap_s: f64, max_s: f64, mut log: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     if !(std.sys.Fs.exists(input)?) {
-        say(join2("That file isn't here: ", input))
-        return
+        log.push("That file isn't here: ")
+        log.push(input)
+        log.push("\n")
+        return false
     }
     std.sys.Fs.make_dir_all(outdir)?
 
     // 1. Sound -> raw 16 kHz mono, 16-bit. The name is unique for this run.
-    let raw = deadair_core.temp_sound_path(outdir, std.os.current_pid().to_u64(), std.time.wall_ns())
+    let raw = deadair_core.temp_sound_path(outdir, std.sys.Process.pid().to_u64(), std.time.wall_ns())
     defer {
         std.sys.Fs.remove(raw) ?? ()
     }
-    say("Listening to the sound")
+    log.push("Listening to the sound\n")
     let r = deadair_core.run_ff(["-y", "-nostdin", "-i", input.clone(), "-map", "0:a:0", "-vn", "-af",
                                  "aresample=16000:async=1:first_pts=0", "-ac", "1", "-f", "s16le", raw.clone()]) ?? ""
     if !(std.sys.Fs.exists(raw)?) {
-        say("No sound was found in that video, so there was no dead air to find.")
-        say(r)
-        return
+        log.push("No sound was found in that video, so there was no dead air to find.\n")
+        log.push(r)
+        log.push("\n")
+        return false
     }
     let bytes = std.sys.Fs.read_regular_bounded(raw, 2000000000)?
     let loud = deadair_core.loud_hops(bytes.view_of())
@@ -112,8 +49,8 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, s
     let gap_hops = (gap_s * 20.0).to_i64()
     let spans = deadair_core.cut_spans(loud, pre, post, gap_hops)
     if spans.len() == 0 {
-        say("This video is quiet the whole way through, so everything would be cut.")
-        return
+        log.push("This video is quiet the whole way through, so everything would be cut.\n")
+        return false
     }
     let max_hops = (max_s * 20.0).to_i64()
     let kept = deadair_core.cap_spans(spans, max_hops)
@@ -139,14 +76,16 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, s
     head.push(shape)
     head.push(", style: ")
     head.push(style)
-    say(head)
+    head.push("\n")
+    log.push(head)
     let filter = ""
     let total: i64 = 0
     for s in 0..n {
         let (a, b) = kept[s]
         let as = std.text.fmt_f64_fixed(a.to_f64() * 0.05, 3)
         let bs = std.text.fmt_f64_fixed(b.to_f64() * 0.05, 3)
-        say(join3("  keep ", as.clone(), join2(" .. ", bs.clone())))
+        log.push(join3("  keep ", as.clone(), join2(" .. ", bs.clone())))
+        log.push("\n")
         let k = std.text.show(s)
         filter.push("[0:v]trim=start=")
         filter.push(as.clone())
@@ -179,37 +118,79 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, s
     filter.push(std.text.show(n))
     filter.push(":v=1:a=1[v][a]")
 
-    let name = strip_ext(base_name(input))
-    let outfile = std.path.join(outdir, join2(name, " - short.mp4"))
-    say("Editing the video")
-    let r2 = deadair_core.run_ff(["-y", "-nostdin", "-i", input, "-filter_complex", filter, "-map", "[v]", "-map", "[a]",
+    let outfile = std.path.join(outdir, join2(outname, " - short.mp4"))
+    log.push("Editing the video\n")
+    let r2 = deadair_core.run_ff(["-y", "-nostdin", "-i", input.clone(), "-filter_complex", filter, "-map", "[v]", "-map", "[a]",
                                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                                   "-c:a", "aac", "-b:a", "128k", outfile.clone()]) ?? ""
     if !(std.sys.Fs.exists(outfile)?) {
-        say("ffmpeg could not save the short:")
-        say(r2)
-        return
+        log.push("ffmpeg could not save the short:\n")
+        log.push(r2)
+        log.push("\n")
+        return false
     }
     let removed = (loud.len().to_i64() - total).to_f64() * 0.05
     if removed < 0.0 { removed = 0.0 }
-    let done = "Saved: "
-    done.push(outfile)
-    done.push("  (removed ")
-    done.push(std.text.fmt_f64_fixed(removed, 1))
-    done.push(" s of dead air)")
-    say(done)
+    log.push("Saved: ")
+    log.push(outfile)
+    log.push("  (removed ")
+    log.push(std.text.fmt_f64_fixed(removed, 1))
+    log.push(" s of dead air)\n")
+    true
 }
 
-// ---------- tests ----------
-
-test "file names and extensions" {
-    assert base_name("C:\\videos\\clip.mp4") == "clip.mp4"
-    assert base_name("a/b/c.mkv") == "c.mkv"
-    assert strip_ext("clip.mp4") == "clip"
-    assert strip_ext("noext") == "noext"
+pub fn main() fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host, DeadAirWeb } {
+        run()?
+    }
 }
 
-test "text helpers join" {
-    assert join2("a", "b") == "ab"
-    assert join3("a", "b", "c") == "abc"
+fn run() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, http.App } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, http.RouteConflict } {
+    let args = std.os.args()
+    if args.len() < 1 {
+        say("Usage: bdead <video> [--shape 9:16|1:1|16:9] [--style NAME] [--gap S] [--max-len S] [--out DIR]")
+        say("   or: bdead --web     (local web page at http://127.0.0.1:8765)")
+        return
+    }
+    if args[0] == "--web" {
+        say("DeadAir (Blood) web page: http://127.0.0.1:8765")
+        say("Keep this window open while you use it. Press Ctrl+C to stop.")
+        http.serve(8765)?
+        return
+    }
+    let input = args[0].clone()
+    let gap_s: f64 = 0.45
+    let max_s: f64 = 45.0
+    let outdir = "My Shorts"
+    let shape = "9:16"
+    let style = "hype"
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--gap" && i + 1 < args.len() {
+            gap_s = std.num.parse_f64(args[i + 1]) ?? 0.45
+            i += 2
+        } else if a == "--max-len" && i + 1 < args.len() {
+            max_s = std.num.parse_f64(args[i + 1]) ?? 45.0
+            i += 2
+        } else if a == "--out" && i + 1 < args.len() {
+            outdir = args[i + 1].clone()
+            i += 2
+        } else if a == "--shape" && i + 1 < args.len() {
+            shape = args[i + 1].clone()
+            i += 2
+        } else if a == "--style" && i + 1 < args.len() {
+            style = args[i + 1].clone()
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    let outname = strip_ext(safe_name(base_name(input)))
+    let log = ""
+    let ok = do_cut(input.clone(), outdir, outname, shape, style, gap_s, max_s, mut log)?
+    say(log)
+    if !ok {
+        say("The short was not saved.")
+    }
 }
