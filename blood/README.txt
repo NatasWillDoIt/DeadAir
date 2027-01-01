@@ -89,7 +89,9 @@ TESTS
   blood build
 
 FILES
-  main.blood          The app (command line, web server, cut and save) and tests.
+  main.blood          The app: command line, cut and save.
+  web.blood           The local web server and its handlers.
+  util.blood          Name, extension and query helpers, with tests.
   package.blood       Package name, entry point and dependencies (deadair_core, http).
   package.lock        Pinned deadair_core and http commits.
   static/index.html   The small web page.
