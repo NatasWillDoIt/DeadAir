@@ -27,6 +27,8 @@ if "%~1"=="" (
 )
 
 if not exist bdead.exe (
+  echo Getting the deadair_core library ^(needs internet the first time^)...
+  blood pkg fetch
   blood build
   if errorlevel 1 (
     echo The build failed. Check that Clang, lld-link, MSVC Build Tools and the Windows SDK are installed.

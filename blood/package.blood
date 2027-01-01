@@ -2,4 +2,11 @@ Package {
     name: "bdead"
     version: "0.1.0"
     entry: "bdead.main"
+    deps: [
+        Dep {
+            name: "deadair_core"
+            source: .Git { url: "https://github.com/NatasWillDoIt/deadair-core.git", tag: "v0.1.0" }
+            caps: [.Env, .Process]
+        }
+    ]
 }

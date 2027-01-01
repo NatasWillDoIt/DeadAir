@@ -1,0 +1,13 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "deadair_core"
+      url: "https://github.com/NatasWillDoIt/deadair-core.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "60b0e9dbb526426e40f2ef2323133540fa460177"
+      hash: "blake3:384383257a009d56fafd5d164e6025ea45c1cbc2cfd4780627e9f9fba31a5b42"
+      caps: [.Env, .Process]
+    }
+  ]
+}

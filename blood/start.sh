@@ -22,6 +22,8 @@ if ! command -v clang >/dev/null 2>&1 && [ -z "${BLOOD_CC:-}" ]; then
 fi
 
 if [ ! -x ./bdead ] || [ main.blood -nt ./bdead ] || [ package.blood -nt ./bdead ]; then
+  echo "Getting the deadair_core library (needs internet the first time)..."
+  blood pkg fetch
   blood build
 fi
 
