@@ -6,9 +6,7 @@ DeadAir finds the quiet parts of a video and keeps the loud parts, with a little
 
 ## How to use it
 
-<video controls width="100%" src="docs/deadair-howto.mp4"></video>
-
-[Watch or download the how-to video](docs/deadair-howto.mp4) (54 s, 1080p, no sound).
+▶ **[Watch the how-to video](docs/deadair-howto.mp4)** (54 s, 1080p, no sound)
 
 1. Start DeadAir: double-click `start.bat` on Windows, or run `./start.sh` on Linux or macOS. The app opens in your browser.
 2. Add a video: drop in a file, or paste a link.
