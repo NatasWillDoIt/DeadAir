@@ -3,7 +3,10 @@ DEADAIR - cuts the dead air out of a video and edits it into shorts
 START
   1. Unzip the folder somewhere like Documents (not inside the zip).
   2. Double-click start.bat. The first start installs what it needs and takes a few minutes.
-     It needs Python 3.10 to 3.13 from python.org. The app opens in your browser.
+     It needs 64-bit Python 3.10 to 3.14 from python.org. The app opens in your browser.
+     Python 3.15 and newer do not work yet.
+     If setup fails at faster-whisper or onnxruntime, check "python --version".
+     Install Python 3.12, delete the "venv" folder, and open start.bat again.
   3. Paste a link or drop in a video, pick a style, press "Make my shorts".
   Finished videos are saved in the "My Shorts" folder.
 

@@ -1,3 +1,5 @@
+# DeadAir needs 64-bit Python 3.10 to 3.14.
+# Do not use Python 3.15 or newer: onnxruntime (needed by faster-whisper) has no package for it yet.
 fastapi>=0.115
 uvicorn>=0.30
 faster-whisper>=1.1
