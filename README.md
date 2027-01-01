@@ -1,6 +1,6 @@
 # DeadAir
 
-▶ **[Watch the how-to video](docs/deadair-howto.mp4)** (54 s, 1080p, no sound)
+▶ **[Watch the how-to video](docs/deadair-howto.mp4)** (54 s, 1080p, with background music made in Blood)
 
 Website: **[natasdacreator.dev](https://natasdacreator.dev)**
 
