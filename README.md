@@ -1,10 +1,8 @@
 # DeadAir
 
-▶ **[Watch the how-to video](
-
 https://github.com/user-attachments/assets/277a4947-54a4-4066-bb67-2187ec281e2f
 
-)** (54 s, 1080p, with background music made in Blood)
+(54 s, 1080p, with background music made in Blood)
 
 Website: **[natasdacreator.dev](https://natasdacreator.dev)**
 
