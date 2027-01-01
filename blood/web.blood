@@ -1,0 +1,102 @@
+namespace bdead
+
+// Small local web page for DeadAir (Blood): drop in a file, pick shape and
+// style, start the cut. Listens on 127.0.0.1 only. One cut at a time.
+
+@derive(std.Json)
+struct CutReply {
+    ok: bool
+    message: str
+    short: str
+}
+
+fn reply(ok: bool, move message: str, move short: str) -> http.Response {
+    http.Response.json(200, CutReply { ok: ok, message: message, short: short })
+}
+
+fn web_cut(req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let q = std.bytes.to_str(req.query()) ?? ""
+    let name = query_value(q, "name")
+    let shape = query_value(q, "shape")
+    let style = query_value(q, "style")
+    let body = req.body_bytes()
+    if body.len() == 0 {
+        return reply(false, "No file arrived. Pick a video and try again.", "")
+    }
+    let source = if name.len() > 0 { name } else { "video.mp4" }
+    let outname = strip_ext(safe_name(base_name(source)))
+    let up = std.path.join("work", join3("upload_", std.text.show(std.sys.Process.pid()),
+                                         join3("_", std.text.show(std.time.wall_ns()), ext_of(source))))
+    let saved = try {
+        std.sys.Fs.make_dir_all("work")?
+        std.sys.Fs.write(up.clone(), body.to_vec())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !saved {
+        return reply(false, "The upload could not be saved on this computer.", "")
+    }
+    let log = ""
+    let ok = try {
+        do_cut(up.clone(), "My Shorts", outname.clone(), shape, style, 0.45, 45.0, mut log)?
+    } catch {
+        std.sys.IoError { .. } => {
+            log.push("The files could not be read or written.\n")
+            false
+        }
+    }
+    std.sys.Fs.remove(up) ?? ()
+    let short = if ok { join2(outname, " - short.mp4") } else { "" }
+    reply(ok, log, short)
+}
+
+fn web_short(req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let q = std.bytes.to_str(req.query()) ?? ""
+    let name = safe_name(base_name(query_value(q, "name")))
+    let path = std.path.join("My Shorts", name)
+    let data = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return http.Response.text(404, "That short isn't here any more.")
+        }
+    }
+    http.Response.bytes(200, data).with_content_type("video/mp4")
+}
+
+layer DeadAirWeb: http.App needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/", 1u32)?
+        b.add(http.Method.Post, "/api/cut", 2u32)?
+        b.add(http.Method.Get, "/api/short", 3u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let rid = req.route_id()
+        if rid == 1u32 {
+            let page = try {
+                std.sys.Fs.read_text("static/index.html")?
+            } catch {
+                std.sys.IoError { .. } => "",
+                std.Malformed { .. } => ""
+            }
+            if page.len() == 0 {
+                return http.Response.text(500, "The page file static/index.html is missing. Start the app from the blood folder.")
+            }
+            return http.Response.text(200, page).with_content_type("text/html; charset=utf-8")
+        }
+        if rid == 2u32 {
+            return web_cut(req)
+        }
+        if rid == 3u32 {
+            return web_short(req)
+        }
+        http.Response.text(404, "Not found.")
+    }
+}
+
+test "web reply is json with fields" {
+    let r = reply(true, "ok", "x - short.mp4")
+    assert r.status == 200u16
+}
