@@ -71,4 +71,8 @@ if [ ! -f venv/ready.txt ]; then
   }
   touch venv/ready.txt
 fi
+# Deno is optional (needed only for YouTube links). Do not stop if it fails.
+if [ ! -x venv/bin/deno ]; then
+  venv/bin/python -m pip install -q --prefer-binary deno >/dev/null 2>&1 || true
+fi
 exec venv/bin/python app.py "$@"

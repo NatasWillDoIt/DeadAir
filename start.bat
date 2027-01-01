@@ -71,6 +71,9 @@ if not exist venv\Scripts\python.exe (
 venv\Scripts\python.exe -m pip install --upgrade pip -q
 venv\Scripts\python.exe -m pip install --prefer-binary -r requirements.txt
 if errorlevel 1 goto setfailed
+rem Deno is optional (needed only for YouTube links). Do not stop setup if it fails.
+echo   Installing the Deno helper (optional)...
+venv\Scripts\python.exe -m pip install -q --prefer-binary deno >nul 2>&1
 echo ok> venv\ready.txt
 goto go
 
@@ -82,7 +85,8 @@ exit /b 1
 
 :run
 echo   Checking for link-downloader updates...
-venv\Scripts\python.exe -m pip install -q -U --disable-pip-version-check "yt-dlp[default,deno]" >nul 2>&1
+venv\Scripts\python.exe -m pip install -q -U --disable-pip-version-check "yt-dlp[default]" >nul 2>&1
+if not exist venv\Scripts\deno.exe venv\Scripts\python.exe -m pip install -q --prefer-binary deno >nul 2>&1
 
 :go
 venv\Scripts\python.exe app.py
